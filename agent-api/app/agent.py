@@ -3,7 +3,7 @@
 import json
 import os
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 from google import genai
@@ -12,7 +12,7 @@ from google.genai import types
 from app import google_api, store
 from app.prompt import BRIEF_PROMPT, PREP_PROMPT, build_system_prompt, fence
 from app.store import log
-from app.tools import TOOL_MAP, TOOLS, _alert_principal, classify_sensitive, escalate, today
+from app.tools import TOOL_MAP, TOOLS, _alert_principal, classify_sensitive, escalate, now, today
 
 load_dotenv()
 
@@ -21,6 +21,9 @@ MAX_ATTEMPTS = 3  # a request that errors this many times goes to the principal 
 
 # A manual run and a scheduled run must not process the same mail twice.
 _inbox_lock = threading.Lock()
+
+# Outcome of the most recent process_inbox run (read by GET /status): {"at": ISO, "fetched": int, "ok": bool}.
+LAST_POLL: dict | None = None
 
 
 class MissingKey(RuntimeError):
@@ -123,6 +126,7 @@ def process_inbox() -> dict:
     client = _client()
     if not _inbox_lock.acquire(blocking=False):  # never queue behind a running (or stuck) run
         return {"busy": True}
+    fetched, ok = 0, False
     try:
         fetched = google_api.fetch_new_mail()
         done, failed, review, skipped = [], [], [], []
@@ -155,8 +159,15 @@ def process_inbox() -> dict:
                     log("review_flag_error", requestId=req["id"], error=str(e2)[:300])
         if skipped:
             log("mail_skipped", count=len(skipped))
+        ok = not failed
         return {"fetched": fetched, "processed": done, "failed": failed, "review": review, "skipped": skipped}
     finally:
+        global LAST_POLL
+        try:
+            at = now().isoformat(timespec="seconds")
+        except Exception:  # settings unreadable: fall back to UTC with offset
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        LAST_POLL = {"at": at, "fetched": int(fetched), "ok": ok}
         _inbox_lock.release()
 
 

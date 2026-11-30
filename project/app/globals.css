@@ -11,6 +11,27 @@
   --font-heading: var(--font-fraunces), Georgia, serif;
   --font-nav: var(--font-outfit), system-ui, sans-serif;
   --font-reading: var(--font-crimson), Georgia, serif;
+  --font-brand: var(--font-instrument-serif), Georgia, serif;
+  --color-paper: var(--paper);
+  --color-card-2: var(--card-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-agent: var(--agent);
+  --color-agent-soft: var(--agent-soft);
+  --color-you: var(--you);
+  --color-you-soft: var(--you-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --animate-breathe: breathe 2.8s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.8s linear infinite;
+  --animate-ink-in: ink-in 0.6s ease-out both;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -86,6 +107,25 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+
+  /* Semantic tokens. teal (--agent) = "I did this"; amber (--you) = "needs you". */
+  --paper: #f3eee3;
+  --card-2: #f8f4ea;
+  --line: #e4dac6;
+  --line-strong: #d6c9ae;
+  --ink: #134e4a;
+  --ink-soft: #655e57;
+  --ink-faint: #9a9185;
+  --agent: #0f766e;
+  --agent-soft: #e3efeb;
+  --you: #c2410c;
+  --you-soft: #fbeadb;
+  --ok: #15803d;
+  --ok-soft: #e4f1e3;
+  --warn: #b45309;
+  --warn-soft: #f8ecd0;
+  --danger: #b91c1c;
+  --danger-soft: #f9e3df;
 }
 
 .dark {
@@ -158,6 +198,54 @@
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
   }
+}
+
+@keyframes breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.8;
+    box-shadow: 0 0 0 6px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes ink-in {
+  from { opacity: 0; filter: blur(4px); transform: translateY(2px); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+
+/* Gradient sweep for "working": use on a bar or on text with bg-clip-text. */
+.animate-shimmer {
+  background-image: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--agent) 28%, transparent) 50%, transparent 100%);
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+}
+
+/* Paper slip with a zigzag bottom edge. */
+.receipt {
+  --tooth: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--font-crimson), Georgia, serif;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  padding: 0.75rem 1rem calc(0.75rem + var(--tooth));
+  box-shadow: 0 1px 2px rgb(19 78 74 / 0.06);
+  -webkit-mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(var(--tooth) * 2) var(--tooth) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(var(--tooth) * 2) var(--tooth) repeat-x;
 }
 
 @media (prefers-reduced-motion: reduce) {

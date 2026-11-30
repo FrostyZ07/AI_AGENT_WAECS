@@ -21,7 +21,7 @@ export async function loginAction(_prev: string | null, formData: FormData): Pro
     path: '/',
     maxAge: SESSION_MAX_AGE,
   })
-  redirect('/brief')
+  redirect('/home')
 }
 
 export async function logoutAction() {

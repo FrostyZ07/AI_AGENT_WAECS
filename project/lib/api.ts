@@ -1,7 +1,8 @@
 // Thin client for the Python agent API (agent-api/). All logic lives there; this only fetches.
 // Server-only: it sends the shared API key, which must never reach the browser.
+import { cache } from "react";
 import { connection } from "next/server";
-import type { Approval, AuditEntry, FollowUp, Kpis, Meeting, Request } from "@/lib/types";
+import type { Approval, AuditEntry, FollowUp, Kpis, Meeting, Request, Status } from "@/lib/types";
 
 export type Settings = {
   workingHours: { start: string; end: string };
@@ -63,15 +64,35 @@ export async function callApi<T>(path: string, method = "GET", body?: unknown): 
 
 // Pages call these. connection() keeps them out of build-time prerendering: without it a build with no API key or
 // no API running would bake the error message into static HTML.
-export const getState = async () => {
+// cache() dedupes the fetch within one render, so the layout and the page share a single /state call.
+export const getState = cache(async () => {
   await connection();
   return callApi<State>("/state");
-};
-export const getKpis = async () => {
+});
+// May 404 on an older backend: callers get {error} and treat the status as unknown.
+export const getStatus = cache(async () => {
+  await connection();
+  return callApi<Status>("/status");
+});
+export const getKpis = cache(async () => {
   await connection();
   return callApi<Kpis>("/kpis?days=30");
-};
-export const getAudit = async (event?: string) => {
+});
+
+// The API serialises every DB query on one shared connection, so parallel audit calls queue behind each other.
+// Fetch the newest 500 entries once per render and filter here instead of one request per event type.
+const AUDIT_WINDOW = 500;
+const getAuditLog = cache(async () => {
   await connection();
-  return callApi<{ entries: AuditEntry[]; events: string[] }>(`/audit?limit=200${event ? `&event=${encodeURIComponent(event)}` : ""}`);
+  return callApi<{ entries: AuditEntry[]; events: string[] }>(`/audit?limit=${AUDIT_WINDOW}`);
+});
+
+// Newest first. at is "YYYY-MM-DD HH:MM:SS" in the principal's timezone.
+// Event-filtered reads only see the newest 500 entries overall (not 500 of that event).
+export const getAudit = async (opts?: { limit?: number; event?: string }) => {
+  const limit = Math.min(Math.max(opts?.limit ?? 200, 1), AUDIT_WINDOW);
+  const res = await getAuditLog();
+  if (!res.data) return res;
+  const entries = opts?.event ? res.data.entries.filter((e) => e.event === opts.event) : res.data.entries;
+  return { data: { entries: entries.slice(0, limit), events: res.data.events } };
 };

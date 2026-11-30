@@ -1,8 +1,9 @@
 import hmac
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -210,8 +211,12 @@ def state():
     meetings, follow_ups = [], []
     if g["connected"]:
         try:
-            meetings = store.attach_prep(google_api.list_meetings(0, 7))
-            follow_ups = google_api.list_follow_ups()
+            # Calendar and Tasks are independent ~1s Google calls (each builds its own client): run them side by side.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                m_job = pool.submit(google_api.list_meetings, 0, 7)
+                f_job = pool.submit(google_api.list_follow_ups)
+                meetings = store.attach_prep(m_job.result())
+                follow_ups = f_job.result()
         except Exception as e:  # show the app with an empty calendar rather than a blank error page
             log("state_google_error", error=str(e)[:300])
     return {
@@ -260,6 +265,53 @@ def kpis(days: int = 30):
     except Exception:  # Google not connected or unreachable: the other KPIs still show
         k["followUps"] = None
     return k
+
+
+DEGRADED_ERRORS = ("agent_error", "brief_failed", "prep_error", "scheduler_error")
+DEGRADED_OK = ("mail_fetched", "brief_generated", "meeting_prepared", "approval_created")
+DEGRADED_WINDOW = timedelta(minutes=30)
+
+
+def compute_degraded(entries: list[dict], now: datetime) -> dict | None:
+    """Is the agent struggling right now? `entries` are audit rows, newest first; `now` is timezone-aware.
+    The newest error/success event decides: an error within the last 30 minutes, with nothing succeeding since."""
+    for e in entries:
+        if e["event"] in DEGRADED_OK:
+            return None
+        if e["event"] not in DEGRADED_ERRORS:
+            continue
+        at = datetime.strptime(e["at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=now.tzinfo)
+        if now - at > DEGRADED_WINDOW:
+            return None
+        err = str((e.get("details") or {}).get("error") or "")
+        quota = "429" in err or "RESOURCE_EXHAUSTED" in err
+        return {"kind": "quota" if quota else "error", "at": at.isoformat(),
+                "message": "Gemini quota exhausted" if quota else (err[:140] or "Unknown error")}
+    return None
+
+
+def _next_run(job_id: str) -> str | None:
+    job = scheduler.get_job(job_id) if scheduler.running else None
+    t = getattr(job, "next_run_time", None)
+    return t.isoformat() if t else None
+
+
+@api.get("/status")
+def status():
+    last = agent.LAST_POLL
+    try:
+        degraded = compute_degraded(store.list_audit(200), tools.now())
+    except Exception:  # a database hiccup must not break the status line
+        degraded = None
+    return {
+        "busy": agent._inbox_lock.locked(),
+        "lastPollAt": last["at"] if last else None,
+        "lastPollFetched": last["fetched"] if last else None,
+        "nextPollAt": _next_run("poll"),
+        "nextBriefAt": _next_run("brief"),
+        "pollMinutes": int(store.get_settings()["pollMinutes"]),
+        "degraded": degraded,
+    }
 
 
 @api.get("/audit")

@@ -7,7 +7,7 @@ export type Request = {
   subject: string;
   receivedAt: string; // HH:MM
   receivedOn?: string; // "19 Nov"
-  kind: "mail" | "meeting";
+  kind: "mail" | "meeting" | "bulk";
   triage: Triage;
   body?: string; // Phase 2: set by the Python agent API
   processed?: boolean; // Phase 2
@@ -91,3 +91,15 @@ export type AuditEntry = {
   event: string;
   details: Record<string, unknown>;
 };
+
+export type Status = {
+  busy: boolean;
+  lastPollAt: string | null;
+  lastPollFetched: number | null;
+  nextPollAt: string | null;
+  nextBriefAt: string | null;
+  pollMinutes: number;
+  degraded: { kind: "quota" | "error"; at: string; message: string } | null;
+};
+
+export type Mood = "offline" | "degraded" | "working" | "needs-you" | "caught-up" | "idle";

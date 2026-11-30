@@ -13,7 +13,7 @@ const brandFont = Instrument_Serif({
   subsets: ['latin'],
   weight: '400',
   style: ['normal', 'italic'],
-  variable: '--font-brand',
+  variable: '--font-instrument-serif',
   display: 'swap',
 })
 

@@ -1,17 +1,85 @@
 'use client'
 
 import { useState } from 'react'
-import { Clock3, Filter, Link2 } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { Check, Link2, Plus, X } from 'lucide-react'
 import { disconnectGoogleAction, saveSettingsAction } from '@/app/actions'
 import { linkButtonClass } from '@/components/action-button'
 import { Panel, Pill, SectionHeading } from '@/components/dashboard'
+import Reveal from '@/components/stagger'
 import type { Settings, State } from '@/lib/api'
 
-const input =
-  'w-full rounded-lg border border-[#e4dac6] bg-[#fcfaf5] px-3 py-2 text-[14px] outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-indigo-400'
-const label = 'block space-y-1.5 text-[13px] font-medium text-teal-900 dark:text-zinc-200'
-const hint = 'block text-[12px] font-normal text-[#655e57] dark:text-zinc-400'
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] // index = API value (0 = Monday)
+
+// An inline field sits inside a sentence: serif, teal, underlined like a form line on paper.
+const field =
+  'mx-1 inline-block rounded-md border-0 border-b-2 border-agent/40 bg-agent-soft/60 px-1.5 py-0.5 text-center font-heading text-agent outline-none transition focus:border-agent focus:bg-agent-soft'
+const sentence = 'font-reading text-[20px] leading-[2.3] text-ink sm:text-[22px]'
+
+const clamp = (n: number, lo: number, hi: number, fallback: number) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback)
+const uniq = (xs: string[]) => [...new Set(xs)]
+
+function ChipsInput({ label, value, onChange, placeholder, normalize }: { label: string; value: string[]; onChange: (v: string[]) => void; placeholder: string; normalize: (s: string) => string }) {
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const parts = draft.split(/[,\s]+/).map(normalize).filter(Boolean)
+    if (parts.length) onChange(uniq([...value, ...parts]))
+    setDraft('')
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
+      {value.map((v) => (
+        <span key={v} className="inline-flex items-center gap-1 rounded-full bg-agent-soft py-0.5 pl-3 pr-1 font-nav text-[14px] font-medium text-agent">
+          {v}
+          <button
+            type="button"
+            aria-label={`Remove ${v}`}
+            onClick={() => onChange(value.filter((x) => x !== v))}
+            className="grid size-5 place-items-center rounded-full hover:bg-agent/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent"
+          >
+            <X aria-hidden="true" className="size-3" strokeWidth={2.4} />
+          </button>
+        </span>
+      ))}
+      <span className="inline-flex items-center rounded-full border border-dashed border-line-strong bg-card pl-3 pr-1 focus-within:border-agent">
+        <input
+          aria-label={label}
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault()
+              add()
+            }
+          }}
+          onBlur={add}
+          className="w-28 bg-transparent py-0.5 font-nav text-[14px] text-ink outline-none placeholder:text-ink-faint"
+        />
+        <button type="button" aria-label={`Add to ${label}`} onClick={add} className="grid size-6 place-items-center rounded-full text-agent hover:bg-agent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent">
+          <Plus aria-hidden="true" className="size-3.5" strokeWidth={2.4} />
+        </button>
+      </span>
+    </span>
+  )
+}
+
+function Num({ label, value, onChange, min, max }: { label: string; value: number | string; onChange: (v: string) => void; min: number; max: number }) {
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      aria-label={label}
+      min={min}
+      max={max}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={() => onChange(String(clamp(Number(value), min, max, min)))}
+      className={field}
+      style={{ width: `${Math.max(String(value).length, 2) + 3}ch` }}
+    />
+  )
+}
 
 export default function SettingsForm({
   initial,
@@ -24,195 +92,236 @@ export default function SettingsForm({
   connectUrl: string
   notice?: string
 }) {
+  const reduce = useReducedMotion()
   const [start, setStart] = useState(initial.workingHours.start)
   const [end, setEnd] = useState(initial.workingHours.end)
-  const [keywords, setKeywords] = useState(initial.sensitiveKeywords.join(', '))
+  const [keywords, setKeywords] = useState(initial.sensitiveKeywords)
   const [templates, setTemplates] = useState(initial.replyTemplates.join('\n'))
   const [timezone, setTimezone] = useState(initial.timezone)
   const [briefTime, setBriefTime] = useState(initial.briefTime)
-  const [pollMinutes, setPollMinutes] = useState(initial.pollMinutes)
-  const [reminderMinutes, setReminderMinutes] = useState(initial.reminderMinutes)
-  const [domains, setDomains] = useState(initial.attendeeAllowDomains.join(', '))
+  const [pollMinutes, setPollMinutes] = useState(String(initial.pollMinutes))
+  const [reminderMinutes, setReminderMinutes] = useState(String(initial.reminderMinutes))
+  const [domains, setDomains] = useState(initial.attendeeAllowDomains)
   const [alerts, setAlerts] = useState(initial.escalationAlerts)
   const [workingDays, setWorkingDays] = useState<number[]>(initial.workingDays ?? [0, 1, 2, 3, 4])
-  const [minNotice, setMinNotice] = useState(initial.minNoticeMinutes ?? 120)
-  const toggleDay = (d: number) =>
-    setWorkingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort((a, b) => a - b)))
+  const [minNotice, setMinNotice] = useState(String(initial.minNoticeMinutes ?? 120))
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
 
-  const lines = (s: string, sep: RegExp) => s.split(sep).map((x) => x.trim()).filter(Boolean)
+  const toggleDay = (d: number) => setWorkingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort((a, b) => a - b)))
+
+  // The exact payload the API gets; also what "dirty" is measured against.
+  const build = (): Settings => ({
+    workingHours: { start, end },
+    sensitiveKeywords: keywords,
+    replyTemplates: templates.split('\n').map((x) => x.trim()).filter(Boolean),
+    timezone: timezone.trim(),
+    briefTime,
+    pollMinutes: clamp(Number(pollMinutes), 5, 240, 10),
+    attendeeAllowDomains: domains,
+    reminderMinutes: clamp(Number(reminderMinutes), 0, 1440, 0),
+    escalationAlerts: alerts,
+    workingDays,
+    minNoticeMinutes: clamp(Number(minNotice), 0, 1440, 120),
+  })
+  const [baseline, setBaseline] = useState(() => JSON.stringify(build()))
+  const current = build()
+  const dirty = JSON.stringify(current) !== baseline
+  const showSaved = status?.ok && !dirty
+  const showBar = dirty || Boolean(status && (!status.ok || showSaved))
+
+  async function save() {
+    setSaving(true)
+    const err = await saveSettingsAction(current)
+    setSaving(false)
+    if (err) {
+      setStatus({ ok: false, text: err })
+      return
+    }
+    setBaseline(JSON.stringify(current))
+    setStatus({ ok: true, text: "Saved. I'll follow this from my next run." })
+    setTimeout(() => setStatus((s) => (s?.ok ? null : s)), 3500)
+  }
+
+  const time = (label: string, value: string, set: (v: string) => void) => (
+    <input type="time" aria-label={label} value={value} onChange={(e) => set(e.target.value)} className={`${field} w-[7.5ch] min-w-[8.5rem]`} />
+  )
 
   return (
     <form
-      className="max-w-2xl space-y-5"
-      onSubmit={async (e) => {
+      className="space-y-6 pb-24"
+      onSubmit={(e) => {
         e.preventDefault()
-        setSaving(true)
-        const err = await saveSettingsAction({
-          workingHours: { start, end },
-          sensitiveKeywords: lines(keywords, /,/),
-          replyTemplates: lines(templates, /\n/),
-          timezone: timezone.trim(),
-          briefTime,
-          pollMinutes: Number(pollMinutes) || 10,
-          attendeeAllowDomains: lines(domains, /[,\s]+/),
-          reminderMinutes: Number(reminderMinutes) || 0,
-          escalationAlerts: alerts,
-          workingDays,
-          minNoticeMinutes: Number.isFinite(minNotice) ? minNotice : 120,
-        })
-        setSaving(false)
-        setStatus(err ? { ok: false, text: err } : { ok: true, text: 'Saved. The agent uses these rules on its next run.' })
+        void save()
       }}
-      onChange={() => setStatus(null)}
     >
-      <Panel aria-labelledby="google-heading">
-        <div className="flex items-center justify-between gap-3">
-          <SectionHeading icon={Link2} title="Google account" id="google-heading" />
-          {google.connected ? <Pill tone="success">Connected</Pill> : <Pill tone="warning">Not connected</Pill>}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[14px] text-[#655e57] dark:text-zinc-400">
-            {google.connected ? (
-              <>
-                Signed in as <span className="font-medium text-teal-900 dark:text-zinc-100">{google.email}</span>
-              </>
-            ) : (
-              'Connect Google to read mail and manage your calendar.'
-            )}
-          </p>
-          <div className="flex items-center gap-2">
-            <a href={connectUrl} className={linkButtonClass(google.connected ? 'secondary' : 'primary')}>
-              {google.connected ? 'Reconnect' : 'Connect Google'}
-            </a>
-            {google.connected && (
+      {notice && (
+        <p role="status" className="rounded-2xl border border-line bg-card-2 px-4 py-3 text-[14px] text-ink">
+          {notice}
+        </p>
+      )}
+
+      <Reveal index={0}>
+        <Panel aria-labelledby="rules-heading">
+          <h2 id="rules-heading" className="mb-2 font-heading text-[22px] font-medium tracking-tight">My standing rules</h2>
+          <div className="divide-y divide-line">
+            <p className={`${sentence} py-3 first:pt-0`}>
+              I check your inbox every <Num label="Inbox check interval in minutes" value={pollMinutes} onChange={setPollMinutes} min={5} max={240} /> minutes.
+            </p>
+            <p className={`${sentence} py-3`}>
+              I write your briefing at {time('Briefing time', briefTime, setBriefTime)} (
+              <input
+                aria-label="Time zone (IANA name)"
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+                className={`${field} text-[18px]`}
+                style={{ width: `${Math.max(timezone.length, 8) + 3}ch`, maxWidth: '100%' }}
+              />
+              ).
+            </p>
+            <div className={`${sentence} py-3`}>
+              I work{' '}
+              <span role="group" aria-label="Working days" className="inline-flex flex-wrap gap-1 align-middle">
+                {DAYS.map((name, d) => {
+                  const on = workingDays.includes(d)
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => toggleDay(d)}
+                      className={`min-h-8 rounded-full border px-2.5 font-nav text-[13px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent ${
+                        on ? 'border-agent bg-agent text-white' : 'border-line bg-card text-ink-faint hover:bg-card-2'
+                      }`}
+                    >
+                      {name}
+                    </button>
+                  )
+                })}
+              </span>{' '}
+              between {time('Working hours start', start, setStart)} and {time('Working hours end', end, setEnd)}.
+            </div>
+            <div className={`${sentence} py-3`}>
+              I always stop and ask you before anything mentioning{' '}
+              <ChipsInput label="Sensitive keywords" value={keywords} onChange={setKeywords} placeholder="add a word" normalize={(s) => s.trim().toLowerCase()} />
+              .
+            </div>
+            <div className={`${sentence} py-3`}>
+              I only invite people from{' '}
+              <ChipsInput label="Allowed invite domains" value={domains} onChange={setDomains} placeholder="company.com" normalize={(s) => s.trim().toLowerCase().replace(/^@/, '')} />
+              {domains.length === 0 && <span className="text-[16px] text-ink-faint"> (for now: only people already on the thread, and you)</span>}.
+            </div>
+            <p className={`${sentence} py-3`}>
+              I give at least <Num label="Minimum notice in minutes" value={minNotice} onChange={setMinNotice} min={0} max={1440} /> minutes notice before proposing a meeting.
+            </p>
+            <p className={`${sentence} py-3`}>
+              I remind you <Num label="Reminder minutes before meetings" value={reminderMinutes} onChange={setReminderMinutes} min={0} max={1440} /> minutes before meetings.
+            </p>
+            <div className={`${sentence} flex flex-wrap items-center gap-x-3 py-3 last:pb-0`}>
+              <span>I alert you by email when I escalate:</span>
               <button
                 type="button"
-                disabled={disconnecting}
-                className={linkButtonClass('secondary')}
-                onClick={async () => {
-                  if (!window.confirm('Disconnect Google? The assistant will stop reading mail and managing your calendar until you reconnect.')) return
-                  setDisconnecting(true)
-                  const err = await disconnectGoogleAction()
-                  setDisconnecting(false)
-                  setStatus(err ? { ok: false, text: err } : { ok: true, text: 'Google disconnected.' })
-                }}
+                role="switch"
+                aria-checked={alerts}
+                aria-label="Email alerts when I escalate"
+                onClick={() => setAlerts((a) => !a)}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent focus-visible:ring-offset-2 focus-visible:ring-offset-card ${alerts ? 'bg-agent' : 'bg-line-strong'}`}
               >
-                {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                <span className={`absolute left-0.5 top-0.5 size-6 rounded-full bg-white shadow transition-transform ${alerts ? 'translate-x-5' : ''}`} />
               </button>
-            )}
-          </div>
-        </div>
-        <p className="mt-3 text-[12px] text-[#655e57] dark:text-zinc-400">
-          Meeting prep reads (never changes) your Google Drive. If you connected before Drive access was added, click Reconnect once and approve it.
-        </p>
-        {notice && <p className="mt-3 text-[14px] text-stone-700 dark:text-zinc-300">{notice}</p>}
-      </Panel>
-
-      <Panel aria-labelledby="time-heading">
-        <SectionHeading icon={Clock3} title="Working time" id="time-heading" />
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className={label}>
-            Working hours start
-            <input type="time" value={start} onChange={(e) => setStart(e.target.value)} className={input} />
-          </label>
-          <label className={label}>
-            Working hours end
-            <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} className={input} />
-          </label>
-          <label className={`${label} sm:col-span-2`}>
-            Time zone (IANA name)
-            <input value={timezone} onChange={(e) => setTimezone(e.target.value)} className={input} />
-          </label>
-          <label className={label}>
-            Daily brief email at
-            <input type="time" value={briefTime} onChange={(e) => setBriefTime(e.target.value)} className={input} />
-          </label>
-          <label className={label}>
-            Check inbox every (minutes)
-            <input type="number" min={5} max={240} value={pollMinutes} onChange={(e) => setPollMinutes(Number(e.target.value))} className={input} />
-          </label>
-          <label className={label}>
-            Meeting reminder (minutes before)
-            <input type="number" min={0} max={1440} value={reminderMinutes} onChange={(e) => setReminderMinutes(Number(e.target.value))} className={input} />
-          </label>
-          <label className={label}>
-            Minimum notice (minutes)
-            <span className={hint}>The assistant never proposes a meeting sooner than this.</span>
-            <input type="number" min={0} max={1440} value={minNotice} onChange={(e) => setMinNotice(Number(e.target.value))} className={input} />
-          </label>
-          <fieldset className="space-y-1.5 sm:col-span-2">
-            <legend className="text-[13px] font-medium text-teal-900 dark:text-zinc-200">Working days</legend>
-            <span className={hint}>The assistant only proposes meetings on these days. You can still pick any time on the approval card.</span>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {DAYS.map((name, d) => {
-                const on = workingDays.includes(d)
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => {
-                      toggleDay(d)
-                      setStatus(null)
-                    }}
-                    className={`rounded-lg border px-3 py-1.5 text-[13px] font-medium transition ${
-                      on
-                        ? 'border-teal-600 bg-teal-600 text-white dark:border-indigo-400 dark:bg-indigo-500'
-                        : 'border-[#e4dac6] bg-[#fcfaf5] text-[#655e57] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400'
-                    }`}
-                  >
-                    {name}
-                  </button>
-                )
-              })}
+              <span className="font-nav text-[14px] text-ink-soft">{alerts ? 'On: sender and subject only, never the message.' : 'Off'}</span>
             </div>
-          </fieldset>
-        </div>
-      </Panel>
+          </div>
+        </Panel>
+      </Reveal>
 
-      <Panel aria-labelledby="mail-heading">
-        <SectionHeading icon={Filter} title="Mail rules" id="mail-heading" />
-        <div className="mt-4 space-y-5">
-          <label className={label}>
-            Sensitive keywords
-            <span className={hint}>Comma separated. Mail containing these is escalated to you.</span>
-            <input value={keywords} onChange={(e) => setKeywords(e.target.value)} className={input} />
-          </label>
-          <label className={label}>
-            Reply templates
-            <span className={hint}>One per line.</span>
-            <textarea rows={5} value={templates} onChange={(e) => setTemplates(e.target.value)} className={input} />
-          </label>
-          <label className={label}>
-            Allowed invite domains
-            <span className={hint}>
-              The assistant may only invite people on the email thread, you, or anyone at these domains (comma separated, e.g. mycompany.com). You can
-              always add other guests yourself on the approval card.
-            </span>
-            <input value={domains} onChange={(e) => setDomains(e.target.value)} className={input} placeholder="mycompany.com" />
-          </label>
-          <label className="flex items-start gap-3 text-[13px] font-medium text-teal-900 dark:text-zinc-200">
-            <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} className="mt-0.5 size-4 accent-teal-600" />
-            <span>
-              Email me straight away when something needs my sign-off
-              <span className={hint}>Payment, travel and sensitive mail. The alert has the sender and subject only, never the message.</span>
-            </span>
-          </label>
-        </div>
-      </Panel>
+      <Reveal index={1}>
+        <Panel aria-labelledby="words-heading">
+          <h2 id="words-heading" className="font-heading text-[22px] font-medium tracking-tight">How I word replies</h2>
+          <p className="mt-1 text-[13px] text-ink-soft">Phrases I draw on when I draft for you. One per line.</p>
+          <textarea
+            aria-labelledby="words-heading"
+            rows={5}
+            value={templates}
+            onChange={(e) => setTemplates(e.target.value)}
+            className="mt-3 w-full rounded-xl border border-line bg-paper px-4 py-3 font-reading text-[17px] leading-relaxed text-ink outline-none transition focus:border-agent focus:ring-2 focus:ring-agent/20"
+          />
+        </Panel>
+      </Reveal>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={saving} className={linkButtonClass('primary')}>
-          {saving ? 'Saving…' : 'Save changes'}
-        </button>
-        {status && (
-          <span role="status" className={`text-[14px] ${status.ok ? 'text-teal-800 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-            {status.text}
-          </span>
-        )}
+      <Reveal index={2}>
+        <Panel aria-labelledby="google-heading">
+          <div className="flex items-center justify-between gap-3">
+            <SectionHeading icon={Link2} title="Google account" id="google-heading" />
+            {google.connected ? <Pill tone="success">Connected</Pill> : <Pill tone="warning">Not connected</Pill>}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 text-[15px] text-ink-soft">
+              {google.connected ? (
+                <>
+                  I&apos;m reading mail and your calendar as <span className="break-all font-medium text-ink">{google.email}</span>.
+                </>
+              ) : (
+                "Connect Google so I can read your mail and manage your calendar. Until then I can't see anything."
+              )}
+            </p>
+            <div className="flex items-center gap-2">
+              <a href={connectUrl} className={linkButtonClass(google.connected ? 'secondary' : 'primary')}>
+                {google.connected ? 'Reconnect' : 'Connect Google'}
+              </a>
+              {google.connected && (
+                <button
+                  type="button"
+                  disabled={disconnecting}
+                  className={linkButtonClass('secondary')}
+                  onClick={async () => {
+                    if (!window.confirm('Disconnect Google? I will stop reading mail and managing your calendar until you reconnect.')) return
+                    setDisconnecting(true)
+                    const err = await disconnectGoogleAction()
+                    setDisconnecting(false)
+                    setStatus(err ? { ok: false, text: err } : { ok: true, text: 'Google disconnected.' })
+                  }}
+                >
+                  {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="mt-3 text-[12px] text-ink-soft">
+            Meeting prep reads (never changes) your Google Drive. If you connected before Drive access was added, click Reconnect once and approve it.
+          </p>
+        </Panel>
+      </Reveal>
+
+      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4 md:pl-[264px]">
+        <AnimatePresence>
+          {showBar && (
+            <motion.div
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: 24 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded-2xl border border-line-strong bg-card px-4 py-3 shadow-[0_12px_32px_-8px_rgb(19_78_74/0.30)]"
+            >
+              {status && !status.ok ? (
+                <p role="alert" className="min-w-0 text-[13px] text-danger">{status.text}</p>
+              ) : showSaved ? (
+                <p role="status" className="inline-flex items-center gap-1.5 font-nav text-[14px] font-medium text-ok">
+                  <Check aria-hidden="true" className="size-4" strokeWidth={2.4} />
+                  {status?.text}
+                </p>
+              ) : (
+                <p className="font-reading text-[16px] text-ink-soft">You&apos;ve changed my rules.</p>
+              )}
+              {dirty && (
+                <button type="submit" disabled={saving} className={`${linkButtonClass('primary')} shrink-0`}>
+                  {saving ? 'Saving…' : 'Save how I work'}
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </form>
   )

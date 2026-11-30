@@ -740,3 +740,48 @@ def test_zero_width_and_bidi_characters_are_removed():
     payload = {"mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(
         "pay​ment‮ due﻿".encode()).decode()}}
     assert google_api._text_body(payload) == "payment due"
+
+
+# ---- GET /status ---------------------------------------------------------------------
+
+
+def _audit(event, minutes_ago, **details):
+    return {"id": 1, "at": (NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S"), "event": event, "details": details}
+
+
+def test_degraded_null_without_errors():
+    assert main.compute_degraded([], NOW) is None
+    assert main.compute_degraded([_audit("settings_saved", 1)], NOW) is None
+
+
+def test_degraded_quota_on_recent_429():
+    d = main.compute_degraded([_audit("agent_error", 5, error="429 RESOURCE_EXHAUSTED: quota")], NOW)
+    assert d["kind"] == "quota" and d["message"] == "Gemini quota exhausted"
+    assert d["at"].startswith((NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%S"))
+
+
+def test_degraded_null_when_older_than_30_minutes():
+    assert main.compute_degraded([_audit("agent_error", 31, error="429")], NOW) is None
+
+
+def test_degraded_cleared_by_newer_success():
+    entries = [_audit("mail_fetched", 1), _audit("agent_error", 5, error="boom")]
+    assert main.compute_degraded(entries, NOW) is None
+
+
+def test_degraded_generic_error_is_truncated():
+    d = main.compute_degraded([_audit("brief_failed", 2, error="x" * 300)], NOW)
+    assert d["kind"] == "error" and d["message"] == "x" * 140
+
+
+def test_status_route(client, fake, monkeypatch):
+    monkeypatch.setattr(store, "list_audit", lambda limit=100, event=None: [])
+    monkeypatch.setattr(tools, "now", lambda: NOW)
+    monkeypatch.setattr(agent, "LAST_POLL", None)
+    r = client.get("/status").json()
+    assert r == {"busy": False, "lastPollAt": None, "lastPollFetched": None, "nextPollAt": None,
+                 "nextBriefAt": None, "pollMinutes": 10, "degraded": None}
+    client.post("/process-inbox")
+    assert agent.LAST_POLL["ok"] is True and agent.LAST_POLL["fetched"] == 0
+    assert client.get("/status").json()["lastPollFetched"] == 0
+    assert TestClient(main.app).get("/status").status_code == 401
