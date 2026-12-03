@@ -1,9 +1,9 @@
 'use client'
 
-import { useSyncExternalStore } from 'react'
-import Link from 'next/link'
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import Link, { useLinkStatus } from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Activity, CalendarDays, Home, Inbox, LogOut, PenLine, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Activity, CalendarDays, Home, Inbox, Loader2, LogOut, PenLine, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import { logoutAction } from '@/app/login/actions'
 import Brand from '@/components/brand'
 
@@ -17,6 +17,23 @@ const navigation = [
 ]
 
 const noop = () => () => {}
+
+// Spinner on the link that is loading (Next's own pending state for that <Link>).
+function PendingHint() {
+  const { pending } = useLinkStatus()
+  return pending ? <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-agent" /> : null
+}
+
+// Pages wait on the agent API, so a click can take a moment. Highlight the clicked tab and show a progress bar at once.
+function useOptimisticNav(pathname: string | null) {
+  const [target, setTarget] = useState<string | null>(null)
+  useEffect(() => setTarget(null), [pathname])
+  const onNav = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0 || href === pathname) return
+    setTarget(href)
+  }
+  return { target, onNav }
+}
 const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent'
 
 export default function AppSidebar({ pendingApprovals }: { pendingApprovals: number }) {
@@ -25,10 +42,17 @@ export default function AppSidebar({ pendingApprovals }: { pendingApprovals: num
   const hydrated = useSyncExternalStore(noop, () => true, () => false)
   const pathname = usePathname()
   const current = hydrated ? pathname : null
-  const isActive = (href: string) => current === href || (current?.startsWith(`${href}/`) ?? false)
+  const { target, onNav } = useOptimisticNav(pathname)
+  const shown = target ?? current
+  const isActive = (href: string) => shown === href || (shown?.startsWith(`${href}/`) ?? false)
 
   return (
     <>
+      {target && (
+        <div role="progressbar" aria-label="Opening page" className="fixed inset-x-0 top-0 z-50 h-[3px] overflow-hidden bg-agent-soft">
+          <div className="h-full w-1/3 animate-[nav-progress_1.1s_ease-in-out_infinite] rounded-full bg-agent" />
+        </div>
+      )}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] flex-col border-r border-line bg-card px-4 py-6 md:flex">
         <Link href="/home" className={`mb-9 flex items-center gap-3 rounded-lg px-2 ${ring}`}>
           <Brand />
@@ -40,12 +64,14 @@ export default function AppSidebar({ pendingApprovals }: { pendingApprovals: num
               <Link
                 key={href}
                 href={href}
+                onClick={onNav(href)}
                 aria-current={on ? 'page' : undefined}
                 className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 font-nav text-[14px] font-medium tracking-[0.01em] transition-colors ${ring} ${on ? 'bg-agent-soft text-agent' : 'text-ink-soft hover:bg-card-2 hover:text-ink'}`}
               >
                 {on && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-agent" />}
                 <Icon aria-hidden="true" className="size-[17px]" strokeWidth={1.8} />
                 {label}
+                <PendingHint />
                 {badge && pendingApprovals > 0 && (
                   <span className="ml-auto rounded-full bg-you px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
                     <span className="sr-only">{pendingApprovals} waiting: </span>
@@ -81,11 +107,13 @@ export default function AppSidebar({ pendingApprovals }: { pendingApprovals: num
               <Link
                 key={href}
                 href={href}
+                onClick={onNav(href)}
                 aria-current={on ? 'page' : undefined}
                 className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 font-nav text-[14px] font-medium ${ring} ${on ? 'bg-agent-soft text-agent' : 'text-ink-soft hover:bg-card-2'}`}
               >
                 <Icon aria-hidden="true" className="size-3.5" />
                 {label}
+                <PendingHint />
                 {badge && pendingApprovals > 0 && (
                   <span className="rounded-full bg-you px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white">{pendingApprovals}</span>
                 )}

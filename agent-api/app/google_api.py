@@ -8,6 +8,8 @@ import base64
 import json
 import os
 import re
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
@@ -85,6 +87,7 @@ def finish_auth(code: str, state: str) -> str:
         raise ValueError("Google did not return a refresh token. Remove the app at myaccount.google.com/permissions and retry.")
     email = build("gmail", "v1", credentials=c, cache_discovery=False).users().getProfile(userId="me").execute()["emailAddress"]
     store.save_token(json.loads(c.to_json()), email)
+    clear_state_cache()
     store.log("google_connected", email=email)
     return email
 
@@ -111,6 +114,7 @@ def disconnect() -> None:
     except Exception:
         pass
     store.delete_token()
+    clear_state_cache()
     store.log("google_disconnected", email=row["email"])
 
 
@@ -298,6 +302,32 @@ def send_to_self(subject: str, text: str) -> str:
 # ---- Calendar ---------------------------------------------------------------
 
 
+# ---- short cache for the UI's /state ------------------------------------------
+# /state runs on every page view and refresh; Calendar + Tasks take ~1s each. Cache those two lists briefly and drop
+# the cache whenever this app writes to Calendar/Tasks. Guardrail checks (clash, free slots) call list_meetings
+# directly, so they always see live data.
+_STATE_TTL = 60.0
+_state_cache: dict[str, tuple[float, list[dict]]] = {}
+_state_lock = threading.Lock()
+
+
+def clear_state_cache() -> None:
+    with _state_lock:
+        _state_cache.clear()
+
+
+def cached_for_state(key: str, fetch) -> list[dict]:
+    now_ = time.monotonic()
+    with _state_lock:
+        hit = _state_cache.get(key)
+        if hit and now_ - hit[0] < _STATE_TTL:
+            return hit[1]
+    value = fetch()
+    with _state_lock:
+        _state_cache[key] = (time.monotonic(), value)
+    return value
+
+
 def _day_bounds(day: int) -> datetime:
     tz = _tz()
     d = datetime.now(tz).date() + timedelta(days=day)
@@ -362,6 +392,7 @@ def create_event(title: str, day: int, start: str, end: str, attendees: list[str
     if others:
         event["description"] = "With: " + ", ".join(others)
     created = _svc("calendar", "v3").events().insert(calendarId="primary", body=event, sendUpdates="all").execute()
+    clear_state_cache()
     return created["id"]
 
 
@@ -398,7 +429,9 @@ def add_task(task: str, owner: str, due: str) -> str:
     body = {"title": task, "notes": f"Owner: {owner}\nDue: {due}"}
     if d:
         body["due"] = f"{d.isoformat()}T00:00:00.000Z"
-    return _svc("tasks", "v1").tasks().insert(tasklist=_tasklist_id(), body=body).execute()["id"]
+    task_id = _svc("tasks", "v1").tasks().insert(tasklist=_tasklist_id(), body=body).execute()["id"]
+    clear_state_cache()
+    return task_id
 
 
 def list_follow_ups() -> list[dict]:
@@ -422,6 +455,7 @@ def list_follow_ups() -> list[dict]:
 def complete_task(task_id: str) -> None:
     """Mark a follow-up done. It is the principal's own task list, so this needs no approval."""
     _svc("tasks", "v1").tasks().patch(tasklist=_tasklist_id(), task=task_id, body={"status": "completed"}).execute()
+    clear_state_cache()
 
 
 # ---- Drive (read-only, for meeting prep) -------------------------------------

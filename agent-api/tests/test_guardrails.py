@@ -785,3 +785,25 @@ def test_status_route(client, fake, monkeypatch):
     assert agent.LAST_POLL["ok"] is True and agent.LAST_POLL["fetched"] == 0
     assert client.get("/status").json()["lastPollFetched"] == 0
     assert TestClient(main.app).get("/status").status_code == 401
+
+
+def test_state_cache_reuses_then_clears(monkeypatch):
+    from app import google_api
+
+    google_api.clear_state_cache()
+    calls = []
+
+    def fetch():
+        calls.append(1)
+        return [{"id": "x"}]
+
+    assert google_api.cached_for_state("meetings", fetch) == [{"id": "x"}]
+    assert google_api.cached_for_state("meetings", fetch) == [{"id": "x"}]
+    assert len(calls) == 1  # second read served from cache
+    google_api.clear_state_cache()
+    google_api.cached_for_state("meetings", fetch)
+    assert len(calls) == 2  # a write clears it, so the next read is live
+    monkeypatch.setattr(google_api, "_STATE_TTL", 0.0)
+    google_api.cached_for_state("meetings", fetch)
+    assert len(calls) == 3  # expired entries are refetched
+    google_api.clear_state_cache()

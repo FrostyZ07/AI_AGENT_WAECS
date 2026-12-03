@@ -211,11 +211,12 @@ def state():
     meetings, follow_ups = [], []
     if g["connected"]:
         try:
-            # Calendar and Tasks are independent ~1s Google calls (each builds its own client): run them side by side.
+            # Calendar and Tasks are independent ~1s Google calls (each builds its own client): run them side by side,
+            # cached for 60s (cleared on any write this app makes to Calendar/Tasks).
             with ThreadPoolExecutor(max_workers=2) as pool:
-                m_job = pool.submit(google_api.list_meetings, 0, 7)
-                f_job = pool.submit(google_api.list_follow_ups)
-                meetings = store.attach_prep(m_job.result())
+                m_job = pool.submit(google_api.cached_for_state, "meetings", lambda: google_api.list_meetings(0, 7))
+                f_job = pool.submit(google_api.cached_for_state, "followUps", google_api.list_follow_ups)
+                meetings = store.attach_prep([dict(m) for m in m_job.result()])  # copies: attach_prep edits in place
                 follow_ups = f_job.result()
         except Exception as e:  # show the app with an empty calendar rather than a blank error page
             log("state_google_error", error=str(e)[:300])

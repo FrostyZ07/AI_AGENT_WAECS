@@ -1,12 +1,23 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useRef, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 
-// Keeps the console current without a manual reload: refresh every 15s while the tab is visible (4s while I'm busy),
-// and straight away when the tab regains focus. router.refresh() re-renders the server components in place.
+const IDLE_MS = 45_000 // normal pace: the agent itself only checks mail every few minutes
+const BUSY_MS = 8_000 // while I'm working through the inbox
+const MIN_GAP_MS = 10_000 // focus/visibility events never refresh more often than this
+
+// Keeps the console current without a manual reload. Each refresh re-renders the server components, which costs
+// several agent-API calls, so it never overlaps a refresh or a page change that is still loading.
 export default function LiveRefresh({ busy }: { busy: boolean }) {
   const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const pendingRef = useRef(pending)
+  const lastRef = useRef(0)
+
+  useEffect(() => {
+    pendingRef.current = pending
+  }, [pending])
 
   useEffect(() => {
     // A hidden tab still refreshes if you opted in to "Tap me on the shoulder", so a new decision can reach you.
@@ -17,16 +28,22 @@ export default function LiveRefresh({ busy }: { busy: boolean }) {
         return false
       }
     }
-    const tick = () => {
-      if (document.visibilityState === 'visible' || tapOptIn()) router.refresh()
+    const refresh = (force: boolean) => {
+      if (pendingRef.current) return
+      if (document.visibilityState !== 'visible' && !tapOptIn()) return
+      if (!force && Date.now() - lastRef.current < MIN_GAP_MS) return
+      lastRef.current = Date.now()
+      startTransition(() => router.refresh())
     }
-    const id = window.setInterval(tick, busy ? 4_000 : 15_000)
-    document.addEventListener('visibilitychange', tick)
-    window.addEventListener('focus', tick)
+    lastRef.current = Date.now() // the page was just rendered
+    const id = window.setInterval(() => refresh(true), busy ? BUSY_MS : IDLE_MS)
+    const onWake = () => refresh(false)
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('focus', onWake)
     return () => {
       window.clearInterval(id)
-      document.removeEventListener('visibilitychange', tick)
-      window.removeEventListener('focus', tick)
+      document.removeEventListener('visibilitychange', onWake)
+      window.removeEventListener('focus', onWake)
     }
   }, [busy, router])
 
