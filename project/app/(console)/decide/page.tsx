@@ -39,10 +39,10 @@ export default async function DecidePage({ searchParams }: { searchParams: Promi
     .slice(0, 15)
 
   const n = pending.length
-  const { lineage, redrafting, order: threadOrder, threadKey, rewrittenAs } = buildThreads(data.approvals, data.requests, audit.data?.entries ?? [])
+  const { lineage, redrafting, order: threadOrder, threadKey, rewrittenAs, handedBack } = buildThreads(data.approvals, data.requests, audit.data?.entries ?? [])
   // Receipt suffix on a draft you turned down with a note: has my rewrite landed yet?
   const followUp: Record<string, string> = {}
-  for (const [id, v] of Object.entries(rewrittenAs)) followUp[id] = `rewritten as v${v}`
+  for (const [id, v] of Object.entries(rewrittenAs)) followUp[id] = handedBack[id] ? 'handed back to you' : `rewritten as v${v}`
   for (const r of redrafting) followUp[r.approvalId] = r.state === 'stalled' ? 'no new version needed' : 'rewriting now'
 
   return (

@@ -5,7 +5,8 @@ import type { Approval, AuditEntry, Request } from '@/lib/types'
 
 export type RedraftState = 'queued' | 'quota' | 'error' | 'stalled'
 
-export type Lineage = { version: number; note: string; change: string }
+// handedBack: after your note I could not write a new version and gave the email to you instead (a review/held item).
+export type Lineage = { version: number; note: string; change: string; handedBack: boolean }
 
 export type Redraft = {
   threadKey: string
@@ -26,6 +27,7 @@ export type Threads = {
   order: Record<string, number> // approvalId -> thread order
   threadKey: Record<string, string> // approvalId -> thread key
   rewrittenAs: Record<string, number> // rejected approvalId -> version of the draft that replaced it
+  handedBack: Record<string, boolean> // rejected approvalId -> true if what replaced it was not a new draft
 }
 
 const STALLED_WINDOW_MS = 24 * 3_600_000
@@ -54,6 +56,7 @@ const hhmm = (t?: string | null) => t?.match(/(\d{1,2}:\d{2})/)?.[1]?.padStart(5
 export function describeChange(prev: Approval, next: Approval): string {
   const fallback = 'Rewritten after your note'
   if (prev.type !== next.type) {
+    if (!isRedraftable(next)) return "I couldn't write a new version, so I'm handing it to you"
     if (next.type === 'meeting') return 'Now a meeting proposal instead of a reply'
     if (next.type === 'reply') return 'Now a reply instead of a meeting'
     return fallback
@@ -88,7 +91,7 @@ export function describeChange(prev: Approval, next: Approval): string {
  * nowMs: for the 24h window on "I looked again but wrote nothing new".
  */
 export function buildThreads(approvals: Approval[], requests: Request[], audit: AuditEntry[], nowMs = Date.now()): Threads {
-  const out: Threads = { lineage: {}, redrafting: [], order: {}, threadKey: {}, rewrittenAs: {} }
+  const out: Threads = { lineage: {}, redrafting: [], order: {}, threadKey: {}, rewrittenAs: {}, handedBack: {} }
 
   const rejectedAt = new Map<string, string>()
   for (const e of audit) {
@@ -125,8 +128,10 @@ export function buildThreads(approvals: Approval[], requests: Request[], audit: 
       out.threadKey[a.id] = key
       if (prev) {
         version += 1
-        out.lineage[a.id] = { version, note: prev.decisionNote!.trim(), change: describeChange(prev, a) }
+        const handedBack = !isRedraftable(a)
+        out.lineage[a.id] = { version, note: prev.decisionNote!.trim(), change: describeChange(prev, a), handedBack }
         out.rewrittenAs[prev.id] = version
+        if (handedBack) out.handedBack[prev.id] = true
         prev = null
       }
       if (hasNote(a) && isRedraftable(a)) prev = a
@@ -166,8 +171,11 @@ export function buildThreads(approvals: Approval[], requests: Request[], audit: 
 
 export type ThreadItem = { key: string; order: number } & ({ kind: 'card'; a: Approval } | { kind: 'stub'; r: Redraft })
 
-/** Pending cards and in-flight redrafts in one list, each email in the place its first draft held. */
-export function threadItems(pending: Approval[], threads: Pick<Threads, 'redrafting' | 'order' | 'threadKey'>): ThreadItem[] {
+/**
+ * Pending cards and in-flight redrafts in one list. Anything you sent back with a note (the rewrite in progress,
+ * or what came of it) goes to the top, so it is never buried under older mail; the rest keep their order.
+ */
+export function threadItems(pending: Approval[], threads: Pick<Threads, 'redrafting' | 'order' | 'threadKey' | 'lineage'>): ThreadItem[] {
   // One email can have two open cards (say a reply and a meeting). Only the newest takes the email's key, since
   // that is the one that replaces a redraft stub; the others keep their own, so every key stays unique.
   const newest = new Map<string, number>()
@@ -184,7 +192,10 @@ export function threadItems(pending: Approval[], threads: Pick<Threads, 'redraft
     }),
     ...threads.redrafting.map((r) => ({ kind: 'stub' as const, r, key: r.threadKey, order: r.order })),
   ]
-  return items.sort((x, y) => x.order - y.order || Number(x.kind === 'card' ? x.a.id : 0) - Number(y.kind === 'card' ? y.a.id : 0))
+  const followsNote = (i: ThreadItem) => (i.kind === 'stub' || threads.lineage[i.a.id] ? 0 : 1)
+  return items.sort(
+    (x, y) => followsNote(x) - followsNote(y) || x.order - y.order || Number(x.kind === 'card' ? x.a.id : 0) - Number(y.kind === 'card' ? y.a.id : 0),
+  )
 }
 
 /** "Priya's reply", "the meeting with Priya" — for plans and the status strip. */

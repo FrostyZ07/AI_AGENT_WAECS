@@ -333,7 +333,7 @@ export default function DecisionCard({
               {lineage && (
                 <span className="min-w-0 normal-case tracking-normal text-ink-soft wrap-anywhere">
                   <span className="rounded bg-agent-soft px-1.5 py-0.5 font-mono uppercase tracking-[0.12em] text-agent">v{lineage.version}</span>{' '}
-                  <span className="font-sans text-[12px] font-normal">rewritten after you said &ldquo;{lineage.note.length > 60 ? `${lineage.note.slice(0, 59)}…` : lineage.note}&rdquo;</span>
+                  <span className="font-sans text-[12px] font-normal">{lineage.handedBack ? "couldn't rewrite after you said" : 'rewritten after you said'} &ldquo;{lineage.note.length > 60 ? `${lineage.note.slice(0, 59)}…` : lineage.note}&rdquo;</span>
                 </span>
               )}
             </div>
@@ -504,7 +504,7 @@ export default function DecisionCard({
             )}
             {lineage && (
               <p className="mt-2 text-[13px] text-ink-soft">
-                <span className="font-medium text-agent">What changed:</span> {lineage.change}
+                <span className="font-medium text-agent">{lineage.handedBack ? 'What happened:' : 'What changed:'}</span> {lineage.change}
               </p>
             )}
             {!lineage && a.decisionNote && <p className="mt-2 text-[13px] text-ink-soft">Your reason: {a.decisionNote}</p>}
