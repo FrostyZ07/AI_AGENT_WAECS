@@ -1,14 +1,18 @@
 import DecideQueue from '@/components/decide-queue'
 import { ErrorNotice } from '@/components/dashboard'
-import { getAudit, getState } from '@/lib/api'
+import { getAudit, getState, getStatus } from '@/lib/api'
 import { approvalWhy, decidedEntries, stampLabel, todayIn } from '@/lib/narrate'
+import { nextCheckAt } from '@/lib/plans'
+import { buildThreads } from '@/lib/thread'
 
 export const metadata = { title: 'Decide' }
 
 export default async function DecidePage({ searchParams }: { searchParams: Promise<{ session?: string }> }) {
   const { session } = await searchParams
-  const [{ data, error }, triage, guard, decidedLog] = await Promise.all([
+  const [{ data, error }, { data: status }, audit, triage, guard, decidedLog] = await Promise.all([
     getState(),
+    getStatus(),
+    getAudit({ limit: 500 }),
     getAudit({ limit: 500, event: 'triage' }),
     getAudit({ limit: 300, event: 'guardrail_escalation' }),
     getAudit({ limit: 300, event: 'approval_decided' }),
@@ -35,6 +39,11 @@ export default async function DecidePage({ searchParams }: { searchParams: Promi
     .slice(0, 15)
 
   const n = pending.length
+  const { lineage, redrafting, order: threadOrder, threadKey, rewrittenAs } = buildThreads(data.approvals, data.requests, audit.data?.entries ?? [])
+  // Receipt suffix on a draft you turned down with a note: has my rewrite landed yet?
+  const followUp: Record<string, string> = {}
+  for (const [id, v] of Object.entries(rewrittenAs)) followUp[id] = `rewritten as v${v}`
+  for (const r of redrafting) if (r.state !== 'stalled') followUp[r.approvalId] = 'rewriting now'
 
   return (
     <>
@@ -51,7 +60,19 @@ export default async function DecidePage({ searchParams }: { searchParams: Promi
       </header>
 
       <div className="max-w-3xl">
-        <DecideQueue pending={pending} sending={sending} decided={decided} account={data.google.email} why={why} decidedAt={decidedAt} session={session === '1'} />
+        <DecideQueue
+          pending={pending}
+          sending={sending}
+          decided={decided}
+          account={data.google.email}
+          why={why}
+          decidedAt={decidedAt}
+          session={session === '1'}
+          threads={{ lineage, redrafting, order: threadOrder, threadKey }}
+          followUp={followUp}
+          nextAt={nextCheckAt(status ?? null)}
+          busy={Boolean(status?.busy)}
+        />
       </div>
     </>
   )

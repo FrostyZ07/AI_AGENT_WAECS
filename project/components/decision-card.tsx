@@ -1,12 +1,31 @@
 'use client'
 
 import { useEffect, useRef, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { CalendarDays, Check, ChevronDown, CircleHelp, IndianRupee, Mail, Plane, ShieldAlert, Undo2, X, type LucideIcon } from 'lucide-react'
 import { decideApprovalAction } from '@/app/actions'
 import { linkButtonClass } from '@/components/action-button'
+import RedraftStub from '@/components/redraft-stub'
+import { useThreadHover } from '@/components/thread-context'
+import { startCheck } from '@/lib/check-inbox'
 import { formatTime } from '@/lib/format'
+import { firstName } from '@/lib/narrate'
+import type { Lineage } from '@/lib/thread'
 import type { Approval, ApprovalType } from '@/lib/types'
+
+/** Sent when a decision goes through, so the timeline can catch the receipt as it leaves the card. */
+export type ThreadMoved = { requestId: string | null; approvalId: string; text: string; tone: 'ok' | 'quiet'; from: { x: number; y: number; w: number; h: number } | null }
+
+function receiptText(a: Approval, approved: boolean): string {
+  const who = firstName(a.from)
+  const subj = a.subject || a.title || a.summary
+  if (!approved) return a.type === 'reply' ? `Dropped the reply to ${who}` : a.type === 'meeting' ? `Dropped the meeting with ${who}` : `Dropped '${subj}'`
+  if (a.type === 'reply') return `Sent your reply to ${who}`
+  if (a.type === 'meeting') return `Booked '${a.title || subj}'`
+  if (a.type === 'review') return `Marked '${subj}' as seen`
+  return `Recorded your sign-off on '${subj}'`
+}
 
 const flagged: ApprovalType[] = ['payment', 'travel', 'sensitive', 'review']
 const typeIcon: Record<ApprovalType, LucideIcon> = {
@@ -93,6 +112,9 @@ export default function DecisionCard({
   decidedAt,
   compact = false,
   onDecided,
+  lineage,
+  followUp,
+  nextAt,
 }: {
   a: Approval
   account?: string | null
@@ -100,8 +122,13 @@ export default function DecisionCard({
   decidedAt?: string | null // when it was decided, already formatted ("09:14"), for the receipt line
   compact?: boolean
   onDecided?: (status: 'approved' | 'rejected') => void // called once my decision has gone through (the signing session advances on it)
+  lineage?: Lineage | null // set when this draft replaced one you turned down with a note
+  followUp?: string | null // receipt suffix for a turned-down draft: "rewritten as v2", "rewriting now"
+  nextAt?: string | null // my next scheduled check, "10:40", for the redraft stub
 }) {
   const reduce = useReducedMotion()
+  const router = useRouter()
+  const hover = useThreadHover(a.requestId)
   const isFlagged = flagged.includes(a.type)
   const Icon = typeIcon[a.type]
   const open = a.status === 'pending'
@@ -118,7 +145,7 @@ export default function DecisionCard({
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
   // Set the moment my decision goes through, so the card collapses before the next refresh lands.
-  const [local, setLocal] = useState<{ status: 'approved' | 'rejected'; at: string } | null>(null)
+  const [local, setLocal] = useState<{ status: 'approved' | 'rejected'; at: string; note?: string } | null>(null)
 
   const ref = useRef<HTMLElement>(null)
   const decideRef = useRef<(s: 'approved' | 'rejected') => void>(() => {})
@@ -143,11 +170,27 @@ export default function DecisionCard({
             : a.type === 'meeting'
               ? { attendees: guests, start: startTime, end: endTime }
               : undefined
+      // Measure before the card collapses: the receipt flies from here into the timeline.
+      const box = ref.current?.getBoundingClientRect()
       const err = await decideApprovalAction(a.id, status, edits)
       if (err) setError(err)
       else {
-        setLocal({ status, at: nowHHMM() })
+        const reason = status === 'rejected' ? note.trim() : ''
+        setLocal({ status, at: nowHHMM(), note: reason || undefined })
         onDecided?.(status)
+        if (reason && (a.type === 'reply' || a.type === 'meeting')) {
+          // My redraft only happens on an inbox run: start one now instead of leaving you waiting for the next.
+          void startCheck(() => router.refresh())
+        } else {
+          const detail: ThreadMoved = {
+            requestId: a.requestId ?? null,
+            approvalId: a.id,
+            text: receiptText(a, status === 'approved'),
+            tone: status === 'approved' ? 'ok' : 'quiet',
+            from: box ? { x: box.left, y: box.top, w: box.width, h: Math.min(box.height, 56) } : null,
+          }
+          window.dispatchEvent(new CustomEvent('ea:thread-moved', { detail }))
+        }
       }
     })
   }
@@ -195,7 +238,15 @@ export default function DecisionCard({
 
   // ---- receipt (decided) ----
   let receiptEl: React.ReactNode = null
-  if (finalStatus) {
+  if (local?.status === 'rejected' && local.note && canEditRef) {
+    // Turned down with a reason: I hold the draft's place while I rewrite it. The page's own stub takes over
+    // on the next refresh, in the same spot.
+    receiptEl = (
+      <motion.div key="redraft" ref={ref as React.RefObject<HTMLDivElement>} data-decision layout={!reduce}>
+        <RedraftStub requestId={a.requestId} type={a.type as 'reply' | 'meeting'} who={firstName(a.from)} note={local.note} state="queued" nextAt={nextAt} />
+      </motion.div>
+    )
+  } else if (finalStatus) {
     const approved = finalStatus === 'approved'
     const word = !approved
       ? 'Not this'
@@ -216,7 +267,9 @@ export default function DecisionCard({
           initial={{ opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: dur }}
-          className={`flex min-w-0 items-center gap-3 rounded-xl border border-line bg-card/70 px-4 py-3 ${approved ? '' : 'opacity-80'}`}
+          onMouseEnter={hover.props.onMouseEnter}
+          onMouseLeave={hover.props.onMouseLeave}
+          className={`flex min-w-0 items-center gap-3 rounded-xl border px-4 py-3 transition-colors duration-150 ${hover.active ? 'border-agent/40 bg-agent-soft/60' : 'border-line bg-card/70'} ${approved ? '' : 'opacity-80'}`}
         >
           <span className={`grid size-7 shrink-0 place-items-center rounded-full ${approved ? 'bg-ok-soft text-ok' : 'bg-card-2 text-ink-soft'}`}>
             {approved ? <Check aria-hidden="true" className="size-4" strokeWidth={2.4} /> : <Undo2 aria-hidden="true" className="size-4" />}
@@ -232,7 +285,7 @@ export default function DecisionCard({
             <p className="text-[12px] text-ink-faint">
               {typeLabel[a.type]}
               {a.edited ? ' · edited by you' : ''}
-              {redraft ? " · I'll redraft it" : ''}
+              {followUp ? ` · ${followUp}` : redraft && a.decisionNote ? " · I'll redraft it" : ''}
               {a.decisionNote ? ` · your reason: ${a.decisionNote}` : ''}
             </p>
           </div>
@@ -262,7 +315,9 @@ export default function DecisionCard({
       layout={!reduce}
       exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
       transition={{ duration: dur }}
-      className={`min-w-0 overflow-hidden rounded-2xl border border-line border-l-[3px] bg-card shadow-[0_1px_2px_rgb(19_78_74/0.05),0_12px_32px_-16px_rgb(19_78_74/0.18)] ${accent}`}
+      onMouseEnter={hover.props.onMouseEnter}
+      onMouseLeave={hover.props.onMouseLeave}
+      className={`min-w-0 overflow-hidden rounded-2xl border border-line border-l-[3px] bg-card shadow-[0_1px_2px_rgb(19_78_74/0.05),0_12px_32px_-16px_rgb(19_78_74/0.18)] outline-2 outline-offset-2 transition-[outline-color] duration-150 ${hover.active ? 'outline outline-agent/30' : 'outline-transparent'} ${accent}`}
     >
       <div className={compact ? 'px-4 py-4 sm:px-5' : 'px-5 py-5 sm:px-7 sm:py-6'}>
         {/* header */}
@@ -275,6 +330,12 @@ export default function DecisionCard({
               <span className={isFlagged ? 'text-you' : 'text-agent'}>{typeLabel[a.type]}</span>
               {isFlagged && <span className="rounded bg-you-soft px-1.5 py-0.5 text-you">needs you</span>}
               {a.status === 'approving' && <span className="rounded bg-warn-soft px-1.5 py-0.5 text-warn">sending now</span>}
+              {lineage && (
+                <span className="min-w-0 normal-case tracking-normal text-ink-soft wrap-anywhere">
+                  <span className="rounded bg-agent-soft px-1.5 py-0.5 font-mono uppercase tracking-[0.12em] text-agent">v{lineage.version}</span>{' '}
+                  <span className="font-sans text-[12px] font-normal">rewritten after you said &ldquo;{lineage.note.length > 60 ? `${lineage.note.slice(0, 59)}…` : lineage.note}&rdquo;</span>
+                </span>
+              )}
             </div>
             <h3 className="mt-1 font-heading text-[19px] font-medium leading-snug tracking-tight text-ink wrap-anywhere sm:text-[21px]">{a.summary}</h3>
           </div>
@@ -441,7 +502,12 @@ export default function DecisionCard({
                 I have not drafted a reply or done anything about this. It needs your decision; I only record your sign-off.
               </p>
             )}
-            {a.decisionNote && <p className="mt-2 text-[13px] text-ink-soft">Your reason: {a.decisionNote}</p>}
+            {lineage && (
+              <p className="mt-2 text-[13px] text-ink-soft">
+                <span className="font-medium text-agent">What changed:</span> {lineage.change}
+              </p>
+            )}
+            {!lineage && a.decisionNote && <p className="mt-2 text-[13px] text-ink-soft">Your reason: {a.decisionNote}</p>}
             {a.edited && <p className="mt-2 text-[12px] text-ink-faint">You edited this before.</p>}
           </Zone>
 

@@ -4,8 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useRouter } from 'next/navigation'
 import { Play } from 'lucide-react'
+import { ArrivalGlow, useArrivals } from '@/components/arrival'
 import DecisionCard from '@/components/decision-card'
+import RedraftStub from '@/components/redraft-stub'
 import SigningSession from '@/components/signing-session'
+import { EASE } from '@/lib/motion'
+import { threadItems, type Threads } from '@/lib/thread'
 import type { Approval } from '@/lib/types'
 
 function Label({ children, count }: { children: React.ReactNode; count: number }) {
@@ -28,6 +32,10 @@ export default function DecideQueue({
   why,
   decidedAt,
   session = false,
+  threads,
+  followUp,
+  nextAt,
+  busy,
 }: {
   pending: Approval[]
   sending: Approval[]
@@ -36,7 +44,13 @@ export default function DecideQueue({
   why: Record<string, string>
   decidedAt: Record<string, string>
   session?: boolean // /decide?session=1 opens the signing session straight away
+  threads: Pick<Threads, 'lineage' | 'redrafting' | 'order' | 'threadKey'>
+  followUp: Record<string, string>
+  nextAt: string | null
+  busy: boolean
 }) {
+  const isNew = useArrivals(pending.map((a) => a.id))
+  const items = threadItems(pending, threads)
   const router = useRouter()
   const [sessionOpen, setSessionOpen] = useState(session)
   useEffect(() => {
@@ -82,12 +96,12 @@ export default function DecideQueue({
 
   return (
     <div>
-      {sessionOpen && <SigningSession pending={pending} account={account} why={why} onExit={exitSession} />}
+      {sessionOpen && <SigningSession pending={pending} account={account} why={why} lineage={threads.lineage} onExit={exitSession} />}
 
-      {pending.length > 0 && !sessionOpen && (
+      {items.length > 0 && !sessionOpen && (
         <section aria-label="Needs you">
           <Label count={pending.length}>Needs you</Label>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className={`mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${pending.length === 0 ? 'hidden' : ''}`}>
             <p className="hidden text-[12px] text-ink-faint md:block">
               <kbd className={kbd}>J</kbd> <kbd className={kbd}>K</kbd> to move between them, <kbd className={kbd}>A</kbd> to approve the one in focus.
             </p>
@@ -102,23 +116,37 @@ export default function DecideQueue({
           </div>
           <div className="space-y-4">
             <AnimatePresence initial={false}>
-              {pending.map((a, i) => (
-                <motion.div
-                  key={a.id}
-                  layout={!reduce}
-                  initial={reduce ? false : { opacity: 0, y: 14 }}
-                  animate={{ opacity: 1, y: 0, transition: { delay: reduce ? 0 : Math.min(i, 5) * 0.06 } }}
-                  exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  ref={(el: HTMLDivElement | null) => {
-                    if (el) wrappers.current.set(a.id, el)
-                    else wrappers.current.delete(a.id)
-                  }}
-                  onFocusCapture={() => setFocusId(a.id)}
-                  className={`rounded-2xl transition-shadow ${focusId === a.id ? 'ring-2 ring-agent ring-offset-4 ring-offset-paper' : ''}`}
-                >
-                  <DecisionCard a={a} account={account} why={why[a.id]} />
-                </motion.div>
-              ))}
+              {items.map((it, i) => {
+                if (it.kind === 'stub') {
+                  const r = it.r
+                  return (
+                    <motion.div key={it.key} layout={!reduce} exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }} transition={{ duration: reduce ? 0 : 0.35, ease: EASE }}>
+                      <RedraftStub approvalId={r.approvalId} requestId={r.requestId} type={r.type} who={r.who} note={r.note} state={r.state} nextAt={nextAt} busy={busy} />
+                    </motion.div>
+                  )
+                }
+                const a = it.a
+                return (
+                  <motion.div
+                    key={it.key}
+                    layout={!reduce}
+                    initial={reduce ? false : { opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0, transition: { delay: reduce ? 0 : Math.min(i, 5) * 0.06 } }}
+                    exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    ref={(el: HTMLDivElement | null) => {
+                      if (el) wrappers.current.set(a.id, el)
+                      else wrappers.current.delete(a.id)
+                    }}
+                    onFocusCapture={() => setFocusId(a.id)}
+                    className={`relative rounded-2xl transition-shadow ${focusId === a.id ? 'ring-2 ring-agent ring-offset-4 ring-offset-paper' : ''}`}
+                  >
+                    <ArrivalGlow show={isNew(a.id)} />
+                    <div className="relative">
+                      <DecisionCard a={a} account={account} why={why[a.id]} lineage={threads.lineage[a.id]} nextAt={nextAt} />
+                    </div>
+                  </motion.div>
+                )
+              })}
             </AnimatePresence>
           </div>
         </section>
@@ -140,7 +168,7 @@ export default function DecideQueue({
           <Label count={decided.length}>Decided recently</Label>
           <div className="space-y-2">
             {decided.map((a) => (
-              <DecisionCard key={a.id} a={a} account={account} decidedAt={decidedAt[a.id]} compact />
+              <DecisionCard key={a.id} a={a} account={account} decidedAt={decidedAt[a.id]} followUp={followUp[a.id]} compact />
             ))}
           </div>
         </section>

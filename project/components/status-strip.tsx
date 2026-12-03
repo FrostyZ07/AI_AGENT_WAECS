@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { RefreshCw, Search } from 'lucide-react'
-import { processInboxAction } from '@/app/actions'
+import { Clock3, RefreshCw, Search } from 'lucide-react'
+import { startCheck, useChecking } from '@/lib/check-inbox'
 import { deriveMood, parseAuditTime, relativeTime } from '@/lib/narrate'
 import type { Mood, Status } from '@/lib/types'
 
@@ -62,16 +62,18 @@ export default function StatusStrip({
   offline,
   serverNow,
   ticker = [],
+  nextRewrite = null,
 }: {
   status: Status | null
   pendingCount: number
   offline: boolean
   serverNow: number
   ticker?: string[] // narrated lines from the current run, newest first
+  nextRewrite?: string | null // "Priya's reply" when a redraft waits for my next check
 }) {
   const router = useRouter()
   const [now, setNow] = useState(serverNow)
-  const [checking, startCheck] = useTransition()
+  const checking = useChecking()
   const [hint, setHint] = useState('Ctrl K')
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
 
@@ -90,13 +92,12 @@ export default function StatusStrip({
   const mood = deriveMood(status, pendingCount, offline)
   const working = mood === 'working' || checking
 
-  const checkNow = () =>
-    startCheck(async () => {
-      const err = await processInboxAction()
-      if (err) setNote({ text: BUSY.test(err) ? "I'm already on it" : err, error: !BUSY.test(err) })
-      else setNote(null)
-      router.refresh()
-    })
+  const checkNow = async () => {
+    const res = await startCheck(() => router.refresh())
+    if (res.busy) setNote({ text: "I'm already on it", error: false })
+    else if (res.error) setNote({ text: BUSY.test(res.error) ? "I'm already on it" : res.error, error: !BUSY.test(res.error) })
+    else setNote(null)
+  }
 
   const last = status?.lastPollAt ? stampMs(status.lastPollAt) : 0
   const next = clock(status?.nextPollAt ?? null)
@@ -104,13 +105,13 @@ export default function StatusStrip({
     'Watching your inbox',
     status ? `I check every ${status.pollMinutes} min` : null,
     last ? `last checked ${relativeTime(last, now)}` : null,
-    next ? `next ${next}` : null,
+    next ? (nextRewrite ? `next ${next}, when I'll rewrite ${nextRewrite}` : `next ${next}`) : null,
   ]
     .filter(Boolean)
     .join(' · ')
 
   let text: React.ReactNode
-  switch (mood) {
+  switch (checking && mood !== 'offline' && mood !== 'degraded' ? 'working' : mood) {
     case 'offline':
       text = "I can't reach my desk right now."
       break
@@ -160,6 +161,16 @@ export default function StatusStrip({
           <Search aria-hidden="true" className="size-3.5" />
           <span className="hidden flex-1 text-left sm:inline">Ask me…</span>
           <kbd className="hidden rounded border border-line-strong bg-paper px-1.5 font-mono text-[11px] text-ink-faint sm:inline">{hint}</kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event('ea:open-timeline'))}
+          data-timeline-button
+          aria-label="Open my timeline"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 font-nav text-[13px] text-ink-soft shadow-sm transition hover:bg-card-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent xl:hidden"
+        >
+          <Clock3 aria-hidden="true" className="size-3.5" />
+          <span className="hidden sm:inline">Timeline</span>
         </button>
         <button
           type="button"

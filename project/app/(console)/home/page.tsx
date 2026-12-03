@@ -9,8 +9,10 @@ import Reveal from '@/components/home/reveal'
 import SectionHead from '@/components/home/section'
 import SetAside, { type SlipDay, type SlipDecided } from '@/components/home/set-aside'
 import { ErrorNotice } from '@/components/dashboard'
-import { getAudit, getKpis, getState } from '@/lib/api'
+import { getAudit, getKpis, getState, getStatus } from '@/lib/api'
 import { approvalWhy, decidedEntries, firstBriefLine, firstName, learnProfile, needsScript, stampLabel, todayIn, trimSummaryEntries } from '@/lib/narrate'
+import { nextCheckAt } from '@/lib/plans'
+import { buildThreads } from '@/lib/thread'
 import type { Approval } from '@/lib/types'
 
 export const metadata = { title: 'Home' }
@@ -29,9 +31,10 @@ function decidedText(a: Approval, approved: boolean): string {
 const minutesLabel = (m: number) => (m < 60 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`)
 
 export default async function HomePage() {
-  const [{ data, error }, { data: kpis }, audit, skipped, triage, guard, decidedLog] = await Promise.all([
+  const [{ data, error }, { data: kpis }, { data: status }, audit, skipped, triage, guard, decidedLog] = await Promise.all([
     getState(),
     getKpis(),
+    getStatus(),
     getAudit({ limit: AUDIT_LIMIT }),
     getAudit({ limit: 500, event: 'mail_skipped' }),
     getAudit({ limit: 500, event: 'triage' }),
@@ -47,6 +50,7 @@ export default async function HomePage() {
 
   // Narrated summary input. If the 300-entry window is full, the oldest entry is as far back as I can honestly count.
   const entries = audit.data?.entries ?? []
+  const { lineage, redrafting, order, threadKey } = buildThreads(data.approvals, data.requests, entries)
   const coveredFromAt = entries.length >= AUDIT_LIMIT ? entries[entries.length - 1].at : null
 
   // Briefing: say when it was written, and which day if it is not today's.
@@ -143,7 +147,14 @@ export default async function HomePage() {
             count={pending.length}
             aside={pending.length > 0 ? <SpeakButton text={script} label="Read me what needs me" /> : undefined}
           />
-          <NeedsYou approvals={pending.slice(0, 3)} total={pending.length} account={data.google.email} why={why} />
+          <NeedsYou
+            approvals={pending}
+            account={data.google.email}
+            why={why}
+            threads={{ lineage, redrafting, order, threadKey }}
+            nextAt={nextCheckAt(status ?? null)}
+            busy={Boolean(status?.busy)}
+          />
         </section>
       </Reveal>
 

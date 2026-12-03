@@ -4,11 +4,11 @@ import CommandBar from '@/components/command-bar'
 import LiveRefresh from '@/components/live-refresh'
 import ShoulderTap from '@/components/shoulder-tap'
 import StatusStrip from '@/components/status-strip'
+import { ThreadProvider } from '@/components/thread-context'
 import { getAudit, getState, getStatus } from '@/lib/api'
-import { narrate, trimSummaryEntries, type Line } from '@/lib/narrate'
-
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+import { narrate, todayIn, trimSummaryEntries, type Line } from '@/lib/narrate'
+import { nowIn, upcomingPlans } from '@/lib/plans'
+import { buildThreads, redraftPhrase } from '@/lib/thread'
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const [state, statusRes, audit] = await Promise.all([getState(), getStatus(), getAudit({ limit: 300 })])
@@ -40,9 +40,29 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const askFollowUps = (data?.followUps ?? []).filter((f) => !f.done).map((f) => ({ id: f.id, task: f.task }))
 
   const now = new Date()
-  const yesterday = new Date(now.getTime() - 86_400_000)
+  const tz = data?.settings.timezone ?? null
+  const today = todayIn(tz)
+
+  // My plans: the real schedule from /status, plus any redrafts waiting for my next check.
+  const threads = data ? buildThreads(data.approvals, data.requests, entries) : null
+  const queued = threads?.redrafting.filter((r) => r.state !== 'stalled') ?? []
+  const plans = upcomingPlans({
+    status,
+    briefTime: data?.settings.briefTime ?? null,
+    timezone: tz,
+    briefGeneratedAt: data?.brief?.generatedAt ?? null,
+    meetings: data?.meetings ?? [],
+    redrafting: queued,
+    today,
+  })
+  const nextRewrite = queued.length === 1 ? redraftPhrase(queued[0]) : queued.length > 1 ? `${queued.length} drafts` : null
+  const lastPoll =
+    status?.lastPollAt && status.lastPollFetched !== null
+      ? { at: status.lastPollAt.slice(0, 19).replace('T', ' '), fetched: status.lastPollFetched }
+      : null
 
   return (
+    <ThreadProvider>
     <div className="min-h-screen bg-paper text-ink">
       <LiveRefresh busy={Boolean(status?.busy)} />
       <AppSidebar pendingApprovals={pending} />
@@ -50,7 +70,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
       <CommandBar meetings={askMeetings} followUps={askFollowUps} pending={pendingItems} entries={trimSummaryEntries(entries)} briefText={data?.brief?.text ?? null} />
       <div className="flex min-h-screen md:ml-[248px]">
         <div className="flex min-w-0 flex-1 flex-col">
-          <StatusStrip status={status} pendingCount={pending} offline={offline} serverNow={now.getTime()} ticker={ticker} />
+          <StatusStrip status={status} pendingCount={pending} offline={offline} serverNow={now.getTime()} ticker={ticker} nextRewrite={nextRewrite} />
           <main className="flex-1 px-4 py-8 sm:px-7 sm:py-10 md:px-10 lg:px-12">
             <div className="mx-auto max-w-[1080px]">{children}</div>
           </main>
@@ -58,8 +78,17 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             Nothing is sent or paid without your approval.
           </footer>
         </div>
-        <ActivityRail lines={lines} today={ymd(now)} yesterday={ymd(yesterday)} />
+        <ActivityRail
+          lines={lines}
+          plans={plans}
+          lastPoll={lastPoll}
+          today={today}
+          yesterday={new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10)}
+          timezone={tz}
+          nowLabel={nowIn(tz, now)}
+        />
       </div>
     </div>
+    </ThreadProvider>
   )
 }

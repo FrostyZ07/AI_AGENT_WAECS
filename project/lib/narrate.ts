@@ -12,6 +12,7 @@ export type Line = {
   tone: "agent" | "you" | "ok" | "warn" | "danger" | "quiet";
   href?: string;
   requestId?: string;
+  approvalId?: string;
 };
 
 export type Story = {
@@ -66,7 +67,7 @@ export function narrate(entry: AuditEntry, ctx: NarrateCtx): Line | null {
   const requestId = str(d, "requestId");
   const req = findRequest(ctx, requestId);
   const subj = quote(req.subject);
-  const base = { id: entry.id, at: entry.at, requestId };
+  const base: { id: number; at: string; requestId?: string; approvalId?: string } = { id: entry.id, at: entry.at, requestId };
   const line = (icon: string, text: string, tone: Line["tone"], href?: string): Line => ({ ...base, icon, text, tone, ...(href ? { href } : {}) });
 
   switch (entry.event) {
@@ -89,6 +90,9 @@ export function narrate(entry: AuditEntry, ctx: NarrateCtx): Line | null {
     }
     case "approval_decided": {
       const approval = ctx.approvals.find((a) => a.id === str(d, "approvalId"));
+      // Decisions carry approvalId only: borrow the approval's request so the line joins its email's thread.
+      base.requestId = base.requestId ?? approval?.requestId ?? undefined;
+      base.approvalId = str(d, "approvalId");
       const status = str(d, "status");
       const note = str(d, "note");
       const type = approval?.type ?? "reply";

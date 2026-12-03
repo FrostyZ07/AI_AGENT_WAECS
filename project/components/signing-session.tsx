@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useDragControls, useReducedMotion, type PanInf
 import { ArrowLeft, GripHorizontal, X } from 'lucide-react'
 import DecisionCard from '@/components/decision-card'
 import { useFocusTrap } from '@/lib/use-focus-trap'
+import type { Lineage } from '@/lib/thread'
 import type { Approval } from '@/lib/types'
 
 type Outcome = 'approved' | 'rejected' | 'skipped'
@@ -90,11 +91,13 @@ export default function SigningSession({
   pending,
   account,
   why,
+  lineage = {},
   onExit,
 }: {
   pending: Approval[] // live pending list; the session snapshots it when it starts
   account: string | null
   why: Record<string, string>
+  lineage?: Record<string, Lineage>
   onExit: () => void
 }) {
   const reduce = useReducedMotion()
@@ -251,7 +254,7 @@ export default function SigningSession({
                 </button>
               </div>
               <div ref={cardWrap}>
-                <DecisionCard a={current} account={account} why={why[current.id]} onDecided={decided} />
+                <DecisionCard a={current} account={account} why={why[current.id]} lineage={lineage[current.id]} onDecided={decided} />
               </div>
               {arrived > 0 && (
                 <p className="mt-4 text-center text-[13px] text-ink-soft">
