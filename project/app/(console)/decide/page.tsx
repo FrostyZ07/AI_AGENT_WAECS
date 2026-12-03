@@ -43,7 +43,7 @@ export default async function DecidePage({ searchParams }: { searchParams: Promi
   // Receipt suffix on a draft you turned down with a note: has my rewrite landed yet?
   const followUp: Record<string, string> = {}
   for (const [id, v] of Object.entries(rewrittenAs)) followUp[id] = `rewritten as v${v}`
-  for (const r of redrafting) if (r.state !== 'stalled') followUp[r.approvalId] = 'rewriting now'
+  for (const r of redrafting) followUp[r.approvalId] = r.state === 'stalled' ? 'no new version needed' : 'rewriting now'
 
   return (
     <>

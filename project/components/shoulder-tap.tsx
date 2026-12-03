@@ -90,7 +90,7 @@ export default function ShoulderTap({ pending }: { pending: Item[] }) {
           const n = new Notification(`I need you: ${clip(p.summary, 90)}`, { tag: `ea-${p.id}` })
           n.onclick = () => {
             window.focus()
-            router.push('/decide')
+            router.push(`/decide#a-${p.id}`)
             n.close()
           }
         }
@@ -126,7 +126,7 @@ export default function ShoulderTap({ pending }: { pending: Item[] }) {
                 New: I {HELD.includes(p.type) ? 'held' : 'prepared'} &lsquo;{clip(p.summary)}&rsquo; for you
               </p>
               <Link
-                href="/decide"
+                href={`/decide#a-${p.id}`}
                 onClick={() => setToasts((t) => t.filter((x) => x.id !== p.id))}
                 className="mt-1 inline-block text-[13px] font-medium text-agent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent"
               >

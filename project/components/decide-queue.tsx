@@ -76,6 +76,25 @@ export default function DecideQueue({
     [pending, focusId, reduce],
   )
 
+  // /decide#a-<id> (the "Review" toast, a notification): bring that card into view and focus it. A hash change
+  // also fires when you are already on this page, which a plain link to /decide would not do.
+  useEffect(() => {
+    const go = () => {
+      const id = window.location.hash.match(/^#a-(.+)$/)?.[1]
+      if (!id) return
+      const el = wrappers.current.get(decodeURIComponent(id))
+      if (!el) return
+      setFocusId(decodeURIComponent(id))
+      el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+    }
+    const t = window.setTimeout(go, 50) // after the cards have mounted
+    window.addEventListener('hashchange', go)
+    return () => {
+      window.clearTimeout(t)
+      window.removeEventListener('hashchange', go)
+    }
+  }, [reduce, pending.length])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (sessionOpen) return // the signing session owns the keys
@@ -138,7 +157,8 @@ export default function DecideQueue({
                       else wrappers.current.delete(a.id)
                     }}
                     onFocusCapture={() => setFocusId(a.id)}
-                    className={`relative rounded-2xl transition-shadow ${focusId === a.id ? 'ring-2 ring-agent ring-offset-4 ring-offset-paper' : ''}`}
+                    id={`a-${a.id}`}
+                    className={`relative scroll-mt-24 rounded-2xl transition-shadow ${focusId === a.id ? 'ring-2 ring-agent ring-offset-4 ring-offset-paper' : ''}`}
                   >
                     <ArrivalGlow show={isNew(a.id)} />
                     <div className="relative">
